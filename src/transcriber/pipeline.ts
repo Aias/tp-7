@@ -72,27 +72,23 @@ async function cleanAndSummarize(transcriptionOutput: TranscriptionResult, input
 	const reconciliation = timed(`Speaker reconciliation of ${name}`, () =>
 		refineSpeakerIdentification(transcriptionOutput.transcript, knownSpeakers),
 	);
-	const summary = reconciliation
-		.then((speakerMap) => {
-			emit({ event: 'stage', stage: 'summarizing', input: inputPath });
-			return timed(`Summary of ${name}`, () =>
-				summarizeAndTitle(
-					renderUtterances(transcriptionOutput.transcript, speakerMap),
-					MODELS.judgment,
-				),
-			);
-		})
-		.catch((error: unknown) => {
-			console.error(
-				'\n⚠️  Summarization failed:',
-				error instanceof Error ? error.message : String(error),
-			);
-			return null;
-		});
+	const summarizing = reconciliation.then((speakerMap) => {
+		emit({ event: 'stage', stage: 'summarizing', input: inputPath });
+		return timed(`Summary of ${name}`, () =>
+			summarizeAndTitle(
+				renderUtterances(transcriptionOutput.transcript, speakerMap),
+				MODELS.judgment,
+			),
+		);
+	});
 
-	const [groups, speakerMap, summarized] = await Promise.all([cleaning, reconciliation, summary]);
+	const [groups, speakerMap, { title, summary }] = await Promise.all([
+		cleaning,
+		reconciliation,
+		summarizing,
+	]);
 	logSpeakerIdentification(speakerMap);
-	return { cleanedText: renderTranscript(groups, speakerMap), summarized };
+	return { cleanedText: renderTranscript(groups, speakerMap), title, summary };
 }
 
 export interface PipelineResult {
@@ -100,7 +96,7 @@ export interface PipelineResult {
 	folder: string;
 	/** Absolute path of the final transcript inside it. */
 	transcript: string;
-	/** Null when there was no speech or summarization failed. */
+	/** Null when there was no speech. */
 	title: string | null;
 	summary: string | null;
 	speech: boolean;
@@ -169,32 +165,26 @@ export async function runFullPipeline(options: TranscriptionOptions): Promise<Pi
 		});
 	}
 
-	const { cleanedText, summarized } = await cleanAndSummarize(transcriptionOutput, inputPath);
+	const { cleanedText, title, summary } = await cleanAndSummarize(transcriptionOutput, inputPath);
 
 	const { folder, transcript } = fileTranscript(
 		outputDir,
 		transcriptPath,
 		options,
-		summarized?.title ?? 'untitled',
-		summarized
-			? `## Summary\n\n${summarized.summary}\n\n---\n\n## Transcript\n\n${cleanedText}\n`
-			: `## Transcript\n\n${cleanedText}\n`,
+		title,
+		`## Summary\n\n${summary}\n\n---\n\n## Transcript\n\n${cleanedText}\n`,
 	);
 
 	console.log('\n---\n');
-	if (summarized) {
-		console.log('## Summary\n\n' + summarized.summary + '\n');
-		console.log('---\n');
-	} else {
-		console.log('## Transcript\n');
-	}
+	console.log('## Summary\n\n' + summary + '\n');
+	console.log('---\n');
 	console.log(cleanedText);
 
 	return reportResult(inputPath, {
 		folder,
 		transcript,
-		title: summarized ? humanizeTitle(summarized.title) : null,
-		summary: summarized?.summary ?? null,
+		title: humanizeTitle(title),
+		summary,
 		speech: true,
 	});
 }
