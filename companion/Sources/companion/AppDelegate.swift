@@ -239,7 +239,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 	}
 
 	/// Runs pipeline work as a job the menu shows, with the stage the work
-	/// reports.
+	/// reports, then archives the audio it leaves, along with any an earlier
+	/// archive left behind.
 	private func process(
 		_ activity: String, _ work: @escaping @MainActor (@escaping StageReport) async -> Void
 	) {
@@ -253,6 +254,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 			}
 			jobs.removeAll { $0 === job }
 			render()
+			if !(await runPipeline(["archive"], report: { _ in })) {
+				Notifier.post(
+					title: "Audio not archived",
+					message: "It stays in its recording's folder; see ~/Library/Logs/tp7companion.log")
+			}
 		}
 	}
 

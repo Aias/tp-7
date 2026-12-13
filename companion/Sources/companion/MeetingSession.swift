@@ -543,19 +543,18 @@ final class MeetingSession {
 		}
 	}
 
-	/// Moves the markers, context, and live transcript into the pipeline's
-	/// folder, then deletes the tracks and their mix: the folder's 16 kHz
-	/// FLAC, which the pipeline checked against its input's duration, is the
-	/// meeting's audio. The mic track goes last, since recovery keys off it.
+	/// Deletes the tracks' mix and moves everything else the capture wrote
+	/// into the pipeline's folder. The mic track goes last, since recovery
+	/// keys off it.
 	private static func groupArtifacts(stamp: String, into folder: URL) {
 		let manager = FileManager.default
-		for url in [markersURL(for: stamp), contextURL(for: stamp), liveURL(for: stamp)]
-		where manager.fileExists(atPath: url.path) {
+		try? manager.removeItem(at: mixedURL(for: stamp))
+		for url in [
+			markersURL(for: stamp), contextURL(for: stamp), liveURL(for: stamp),
+			systemURL(for: stamp), micURL(for: stamp),
+		] where manager.fileExists(atPath: url.path) {
 			try? manager.moveItem(
 				at: url, to: folder.appendingPathComponent(url.lastPathComponent))
-		}
-		for url in [mixedURL(for: stamp), systemURL(for: stamp), micURL(for: stamp)] {
-			try? manager.removeItem(at: url)
 		}
 	}
 

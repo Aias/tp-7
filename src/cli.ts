@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
+import fs from 'node:fs';
 import path from 'node:path';
+import { archive } from './archive.js';
 import { loadConfig } from './config.js';
 import { emit } from './events.js';
 import { ingest, pull, transcribePulled } from './ingest.js';
@@ -18,9 +20,10 @@ import { parseAndValidateFile, parseSpeakersArg, validateEnvironment } from './t
 const USAGE = `tp7sync — pull recordings off a teenage engineering TP-7 and transcribe them
 
 Usage:
-  bun src/cli.ts now                          Ingest new recordings once (pull, then transcribe)
+  bun src/cli.ts now                          Ingest new recordings once (pull, transcribe, archive)
   bun src/cli.ts pull                         Pull new recordings off the device
   bun src/cli.ts transcribe-pulled            Transcribe pulled recordings
+  bun src/cli.ts archive                      Move transcribed recordings' audio to the bucket
   bun src/cli.ts redate <file> <when>         Correct a recording's start ("YYYY-MM-DD HH:MM" or "HH:MM" today)
   bun src/cli.ts status                       Show device presence and ingest state
   bun src/cli.ts transcribe <file> [speakers] Transcribe one audio file (speakers: 3 or 2-5); one from
@@ -37,11 +40,13 @@ switch (command) {
 	case 'now': {
 		validateEnvironment();
 		const result = await ingest(config);
+		const { archived, failed } = await archive(config);
 		console.log(
 			`Done: ${result.pulled.length} pulled, ${result.transcribed.length} transcribed, ` +
-				`${result.skipped.length} skipped, ${result.failed.length} failed.`,
+				`${archived.length} archived, ${result.skipped.length} skipped, ` +
+				`${result.failed.length + failed.length} failed.`,
 		);
-		process.exitCode = result.failed.length > 0 ? 1 : 0;
+		process.exitCode = result.failed.length + failed.length > 0 ? 1 : 0;
 		break;
 	}
 	case 'pull': {
@@ -55,6 +60,12 @@ switch (command) {
 		console.log(
 			`Done: ${result.transcribed.length} transcribed, ${result.failed.length} failed.`,
 		);
+		process.exitCode = result.failed.length > 0 ? 1 : 0;
+		break;
+	}
+	case 'archive': {
+		const result = await archive(config);
+		console.log(`Done: ${result.archived.length} archived, ${result.failed.length} failed.`);
 		process.exitCode = result.failed.length > 0 ? 1 : 0;
 		break;
 	}
@@ -104,12 +115,17 @@ switch (command) {
 		}
 		const startedAt = formatStartedAt(await estimateRecordingStart(inputPath));
 		console.log(`🕐 Estimated start: ${startedAt.replace('T', ' ')}`);
-		await runFullPipeline({
+		const { folder } = await runFullPipeline({
 			inputPath,
 			speakers,
 			filingDir: path.join(config.recordingsDir, 'meetings'),
 			getStartedAt: () => startedAt,
 		});
+		fs.copyFileSync(
+			inputPath,
+			path.join(folder, path.basename(inputPath)),
+			fs.constants.COPYFILE_FICLONE,
+		);
 		break;
 	}
 	case 'clean': {

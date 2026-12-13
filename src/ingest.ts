@@ -188,7 +188,7 @@ async function transcribeRecording(config: Config, name: string, folder: string)
 			entry.folder = path.relative(config.recordingsDir, result.folder);
 		}
 	});
-	fs.rmSync(inputPath);
+	fs.renameSync(inputPath, path.join(result.folder, name));
 }
 
 /**
@@ -231,7 +231,7 @@ function secondsSince(modified: string): number {
 }
 
 /** Returns a release function, or null when a live process holds the lock. */
-function acquireLock(recordingsDir: string, name: string): (() => void) | null {
+export function acquireLock(recordingsDir: string, name: string): (() => void) | null {
 	const lockDir = path.join(recordingsDir, '.tp7sync');
 	fs.mkdirSync(lockDir, { recursive: true });
 	const lockFile = path.join(lockDir, `${name}.lock`);

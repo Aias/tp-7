@@ -1,6 +1,6 @@
 # tp7sync
 
-Pulls recordings off a teenage engineering TP-7 field recorder, transcribes them, and files everything into `~/Recordings` — one folder per recording, holding the audio, diarized transcripts, and an AI summary.
+Pulls recordings off a teenage engineering TP-7 field recorder, transcribes them, and files everything into `~/Recordings` — one folder per recording, holding diarized transcripts and an AI summary. The audio goes to a Cloudflare R2 bucket.
 
 ## How it works
 
@@ -17,7 +17,7 @@ On top of that, tp7sync runs the ingest loop:
 2. List `/recordings` and `/memo` on the device, diff against the manifest at `~/Recordings/.tp7sync/manifest.json`.
 3. Pull each new file into `~/Recordings/meetings` (from `/recordings`) or `~/Recordings/memos` (from `/memo`), verifying sizes. Files modified in the last two minutes are skipped in case they are still recording. A file dated 1980 means the device's clock is unset: pull emits a `misdated` event for it, and `redate` records the right start time.
 4. Run the transcription pipeline (AssemblyAI diarization → speaker identification and clean-verbatim editing → summary and title) over each pulled file, up to three at once, which produces a `YYYY-MM-DD_HHMM-title/` folder beside it. Pulled files that fail to transcribe are retried on the next run.
-5. Delete the pulled WAV. The folder keeps the 16 kHz mono FLAC the pipeline transcribed, checked against the WAV's duration, as the recording's audio: AssemblyAI resamples everything to 16 kHz, so re-transcribing it loses nothing. The manifest keeps the device file name.
+5. Archive the audio: move the pulled WAV into the recording's folder beside the 16 kHz mono FLAC the pipeline transcribed, then upload both to the bucket under their paths in `~/Recordings`. Each upload is read back and compared with the local file, which is then replaced by a small `<name>.r2` file holding the object's `s3://` URI. Audio that fails to upload stays in its folder until the next archive run.
 
 Recordings already present locally are recorded as `preexisting` and never re-pulled. Device files are never deleted.
 
@@ -30,7 +30,7 @@ bun install
 cp src/transcriber/.env.example src/transcriber/.env
 ```
 
-`src/transcriber/.env` (gitignored) holds the API keys: `ASSEMBLYAI_API_KEY` and `OPENAI_API_KEY` for transcription, and `TYPESAFE_API_KEY` for TypeSafe's Jev model. Optional per-user vocabulary and speaker rosters live in `src/transcriber/transcription.config.local.ts` (also gitignored, merged over `transcription.config.defaults.ts`).
+`src/transcriber/.env` (gitignored) holds the API keys: `ASSEMBLYAI_API_KEY` and `OPENAI_API_KEY` for transcription, and `TYPESAFE_API_KEY` for TypeSafe's Jev model. It also holds the archive's bucket: `S3_ENDPOINT`, `S3_BUCKET`, and the `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` of an R2 API token with Object Read & Write permission on that bucket. Optional per-user vocabulary and speaker rosters live in `src/transcriber/transcription.config.local.ts` (also gitignored, merged over `transcription.config.defaults.ts`).
 
 Optional settings overrides go in `~/.config/tp7sync/config.json`; see `src/config.ts` for the schema and defaults.
 
@@ -38,13 +38,14 @@ Optional settings overrides go in `~/.config/tp7sync/config.json`; see `src/conf
 
 ```sh
 bun run now         # ingest new recordings once
+bun run archive     # upload transcribed recordings' audio and remove it from disk
 bun run status      # device presence + manifest summary
 bun run transcribe <file> [speakers]   # transcribe any local audio file (speakers: 3 or 2-5)
 bun src/cli.ts redate <file> <when>    # correct a recording's start ("YYYY-MM-DD HH:MM", or "HH:MM" for today)
 bun src/cli.ts draft-summary <live-transcript.md>   # summarize a live transcript on the fast model
 ```
 
-A file from outside `~/Recordings`, such as a voice memo or a call recording from another app, is filed into `~/Recordings/meetings` and left in place. Its folder is named by an estimated start: the file's `creation_time` tag, or its modification time when it has none, less the recording's length, since recorders stamp a file as they finish writing it.
+A file from outside `~/Recordings`, such as a voice memo or a call recording from another app, is copied into `~/Recordings/meetings` with its transcript, and the file itself is left in place. Its folder is named by an estimated start: the file's `creation_time` tag, or its modification time when it has none, less the recording's length, since recorders stamp a file as they finish writing it.
 
 ## Event lines
 
@@ -52,7 +53,7 @@ Commands the companion runs print machine-readable lines among their log output:
 
 ## Companion app
 
-`companion/` is a Swift menu-bar app that layers live features over the same archive: device presence, ctrl-mode gesture handling, memo-hold dictation streamed to the cursor, and gesture-driven meeting capture — Rec arms, Play starts and toggles pause, Stop ends and hands the audio to the transcription pipeline, with the TP-7 mic and Mac system audio recorded as separate tracks and +/− dropping timestamped markers. The side buttons hand the moment to Claude Code: a tap writes a brief (current selection and window, or the meeting transcript so far) and opens an interactive session in Ghostty; a memo hold right after the tap adds spoken instructions. Docking the TP-7 ingests once, as soon as no capture or other app is using its audio, and the menu's Ingest Now runs the same ingest on demand. Transcribe File… runs the pipeline on audio from any other recorder. At Stop, a draft summary of the live transcript arrives within seconds and the final summary replaces it when the pipeline finishes; the menu shows the pipeline's current stage and lists recent transcripts, and the notification for a recording dated 1980 takes its real start time as a reply. Build and run with `swift run` from `companion/`; the architecture and the device's verified control map live in `DESIGN.md`.
+`companion/` is a Swift menu-bar app that layers live features over the same archive: device presence, ctrl-mode gesture handling, memo-hold dictation streamed to the cursor, and gesture-driven meeting capture — Rec arms, Play starts and toggles pause, Stop ends and hands the audio to the transcription pipeline, with the TP-7 mic and Mac system audio recorded as separate tracks and +/− dropping timestamped markers. The side buttons hand the moment to Claude Code: a tap writes a brief (current selection and window, or the meeting transcript so far) and opens an interactive session in Ghostty; a memo hold right after the tap adds spoken instructions. After each job the companion archives the audio it produced, including a meeting's separate mic and system tracks. Docking the TP-7 ingests once, as soon as no capture or other app is using its audio, and the menu's Ingest Now runs the same ingest on demand. Transcribe File… runs the pipeline on audio from any other recorder. At Stop, a draft summary of the live transcript arrives within seconds and the final summary replaces it when the pipeline finishes; the menu shows the pipeline's current stage and lists recent transcripts, and the notification for a recording dated 1980 takes its real start time as a reply. Build and run with `swift run` from `companion/`; the architecture and the device's verified control map live in `DESIGN.md`.
 
 To install it as a real app:
 

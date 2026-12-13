@@ -3,6 +3,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
+		"archive": "bun src/cli.ts archive",
 		"now": "bun src/cli.ts now",
 		"package-app": "./scripts/package-app.sh",
 		"status": "bun src/cli.ts status",

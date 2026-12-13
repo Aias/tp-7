@@ -20,8 +20,7 @@ const MAX_DURATION_DRIFT_SECONDS = 0.1;
  * Downmix to the 16 kHz mono signal AssemblyAI resamples to internally, encoded
  * as FLAC. Lossless, so the model sees the same audio it would from an
  * equivalent WAV, at roughly half the bytes — and upload, not processing,
- * dominates turnaround. It is also the audio the archive keeps once the source
- * is deleted, so it must match the source's duration.
+ * dominates turnaround.
  */
 export async function convertToFlac(inputPath: string, outputDir: string): Promise<string> {
 	console.log('🎵 Converting audio to 16kHz mono FLAC...');
